@@ -211,7 +211,7 @@ public sealed class CopilotCliAgentTransport : IAgentModelTransport
         };
         info.ArgumentList.Add("--model");
         info.ArgumentList.Add(configuration.Model);
-        info.ArgumentList.Add("--reasoning-effort");
+        info.ArgumentList.Add("--effort");
         info.ArgumentList.Add("low");
         info.ArgumentList.Add("--context");
         info.ArgumentList.Add(configuration.ContextTier);
