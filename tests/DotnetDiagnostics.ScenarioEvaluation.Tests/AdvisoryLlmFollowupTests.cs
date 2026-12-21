@@ -212,6 +212,24 @@ public sealed partial class AdvisoryLlmAssessmentTests
     }
 
     [Theory]
+    [InlineData("duplicateWrapperProperty")]
+    [InlineData("duplicateSealProperty")]
+    public async Task FollowupPreparation_RejectsDuplicatePropertiesInBoundArtifacts(string defect)
+    {
+        using var files = new AssessmentTestFiles();
+        var fixture = await CreateFollowupFixtureAsync(files, defect);
+        var output = files.Path("duplicate-artifact.plan.json");
+
+        FluentActions.Invoking(() => AdvisoryLlmAssessment.FreezeFollowupPlan(
+                fixture.Protocol,
+                fixture.DraftPath,
+                output))
+            .Should().Throw<InvalidDataException>()
+            .WithMessage("*duplicate property*");
+        File.Exists(output).Should().BeFalse();
+    }
+
+    [Theory]
     [InlineData("missingBinding", "cover every retained hypothesis")]
     [InlineData("summaryResult", "summary and wrapper disagree")]
     [InlineData("summaryProvenance", "summary and wrapper disagree")]
@@ -590,6 +608,10 @@ public sealed partial class AdvisoryLlmAssessmentTests
                     response);
                 var sealPath = Path.Combine(directory, "phase-a.recovered.sealed.json");
                 WriteFollowupJson(sealPath, seal);
+                if (index == 2 && defect == "duplicateSealProperty")
+                {
+                    DuplicateFollowupSlotId(sealPath, slot.SlotId);
+                }
                 sealSha = Sha256(File.ReadAllBytes(sealPath));
                 continuedCase = sourceCase with
                 {
@@ -628,6 +650,10 @@ public sealed partial class AdvisoryLlmAssessmentTests
                 continuedCase);
             var casePath = Path.Combine(directory, "continuation-case-result.json");
             WriteFollowupJson(casePath, wrapper);
+            if (index == 0 && defect == "duplicateWrapperProperty")
+            {
+                DuplicateFollowupSlotId(casePath, slot.SlotId);
+            }
             wrapperBindings.Add(
                 slot.SlotId,
                 (Sha256(File.ReadAllBytes(casePath)), sealSha));
@@ -906,6 +932,12 @@ public sealed partial class AdvisoryLlmAssessmentTests
         var draftPath = files.Path("followup.draft.json");
         WriteFollowupJson(draftPath, draft);
         return new FollowupFixture(protocol, continuationRoot, sourceRoot, draftPath);
+    }
+
+    private static void DuplicateFollowupSlotId(string path, string slotId)
+    {
+        var json = File.ReadAllText(path);
+        File.WriteAllText(path, json.Insert(1, $"\"slotId\":{JsonSerializer.Serialize(slotId)},"));
     }
 
     private static string RetainedPhaseAJson(bool invalidLegacyId, bool invalidCitation)

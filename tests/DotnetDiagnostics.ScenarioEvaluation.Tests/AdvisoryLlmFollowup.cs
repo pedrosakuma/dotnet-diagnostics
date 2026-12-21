@@ -1427,6 +1427,7 @@ public static partial class AdvisoryLlmAssessment
         {
             throw new InvalidDataException($"Follow-up source wrapper '{relativePath}' changed.");
         }
+        RejectDuplicateProperties(bytes);
         return JsonSerializer.Deserialize<AdvisoryContinuationCaseResult>(bytes, JsonOptions)
             ?? throw new InvalidDataException("Continuation source wrapper was empty.");
     }
@@ -1462,6 +1463,7 @@ public static partial class AdvisoryLlmAssessment
         {
             throw new InvalidDataException($"Follow-up source seal for '{slot.SlotId}' changed.");
         }
+        RejectDuplicateProperties(sealBytes);
         var seal = JsonSerializer.Deserialize<AdvisoryPhaseASeal>(sealBytes, JsonOptions)
             ?? throw new InvalidDataException("Follow-up source seal was empty.");
         if (seal.ProtocolFingerprint != protocol.ProtocolFingerprint
