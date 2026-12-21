@@ -212,6 +212,59 @@ public sealed partial class AdvisoryLlmAssessmentTests
     }
 
     [Theory]
+    [InlineData("missingBinding", "cover every retained hypothesis")]
+    [InlineData("summaryResult", "summary and wrapper disagree")]
+    [InlineData("summaryProvenance", "summary and wrapper disagree")]
+    [InlineData("summaryMissing", "summary omitted slot")]
+    [InlineData("summaryDuplicate", "continuation summary slot id")]
+    public async Task FollowupPreparation_RejectsIncompleteBindingsOrInconsistentSummary(
+        string defect,
+        string expectedMessage)
+    {
+        using var files = new AssessmentTestFiles();
+        var fixture = await CreateFollowupFixtureAsync(files, defect);
+        var output = files.Path("inconsistent.plan.json");
+
+        FluentActions.Invoking(() => AdvisoryLlmAssessment.FreezeFollowupPlan(
+                fixture.Protocol,
+                fixture.DraftPath,
+                output))
+            .Should().Throw<InvalidDataException>()
+            .WithMessage($"*{expectedMessage}*");
+        File.Exists(output).Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData(false, "requires one coherent continuation source")]
+    [InlineData(true, "plan shape or frozen rubric is invalid")]
+    public async Task FollowupPreparation_RejectsAssessmentRunSources(bool includeContinuation, string expectedMessage)
+    {
+        using var files = new AssessmentTestFiles();
+        var fixture = await CreateFollowupFixtureAsync(files);
+        var draft = JsonSerializer.Deserialize<AdvisoryFollowupPlan>(
+            File.ReadAllBytes(fixture.DraftPath), FollowupTestJsonOptions)!;
+        var assessment = new AdvisoryFollowupSource(
+            "assessment-source",
+            AdvisoryFollowupSourceKind.AssessmentRun,
+            Path.GetFullPath(fixture.PreviousSourceRoot),
+            Sha256(File.ReadAllBytes(Path.Combine(fixture.PreviousSourceRoot, "run-summary.json"))));
+        draft = draft with
+        {
+            Sources = includeContinuation ? [draft.Sources[0], assessment] : [assessment],
+        };
+        WriteFollowupJson(fixture.DraftPath, draft);
+        var output = files.Path("assessment-source.plan.json");
+
+        FluentActions.Invoking(() => AdvisoryLlmAssessment.FreezeFollowupPlan(
+                fixture.Protocol,
+                fixture.DraftPath,
+                output))
+            .Should().Throw<InvalidDataException>()
+            .WithMessage($"*{expectedMessage}*");
+        File.Exists(output).Should().BeFalse();
+    }
+
+    [Theory]
     [InlineData("nonemptyFingerprint")]
     [InlineData("duplicateProperty")]
     [InlineData("unknownProperty")]
@@ -751,6 +804,45 @@ public sealed partial class AdvisoryLlmAssessmentTests
                         },
                     }
                     : value).ToArray(),
+            };
+        }
+        else if (defect == "missingBinding")
+        {
+            draft = draft with
+            {
+                Cases = draft.Cases.Select((value, index) => index == 0
+                    ? value with { SemanticBindings = value.SemanticBindings with { Claims = [] } }
+                    : value).ToArray(),
+            };
+        }
+        else if (defect is "summaryResult" or "summaryProvenance" or "summaryMissing" or "summaryDuplicate")
+        {
+            var summaryCases = wrappers.ToArray();
+            if (defect == "summaryResult")
+            {
+                summaryCases[0] = summaryCases[0] with
+                {
+                    Result = summaryCases[0].Result with { PacketFileSha256 = new string('e', 64) },
+                };
+            }
+            else if (defect == "summaryProvenance")
+            {
+                summaryCases[4] = summaryCases[4] with { SourceCaseResultSha256 = new string('e', 64) };
+            }
+            continuationSummary = continuationSummary with
+            {
+                Cases = defect switch
+                {
+                    "summaryMissing" => summaryCases.Skip(1).ToArray(),
+                    "summaryDuplicate" => [.. summaryCases, summaryCases[0]],
+                    _ => summaryCases,
+                },
+            };
+            var summaryPath = Path.Combine(continuationRoot, "continuation-summary.json");
+            WriteFollowupJson(summaryPath, continuationSummary);
+            draft = draft with
+            {
+                Sources = [sourceDefinition with { SummarySha256 = Sha256(File.ReadAllBytes(summaryPath)) }],
             };
         }
         else if (defect == "duplicateProperty")

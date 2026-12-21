@@ -639,6 +639,13 @@ public static partial class AdvisoryLlmAssessment
         {
             throw new InvalidDataException("The retained semantic payload root is not an object.");
         }
+        if (!document.RootElement.TryGetProperty("hypotheses", out var hypotheses)
+            || hypotheses.ValueKind != JsonValueKind.Array
+            || hypotheses.GetArrayLength() != context.CasePlan.SemanticBindings.Claims.Count)
+        {
+            throw new InvalidDataException(
+                "Follow-up semantic claim bindings must cover every retained hypothesis.");
+        }
         var claims = context.CasePlan.SemanticBindings.Claims.Select(binding =>
             ExtractSemanticItem(
                 document.RootElement,
@@ -1261,6 +1268,7 @@ public static partial class AdvisoryLlmAssessment
         AdvisoryFollowupPlan plan)
     {
         var sources = plan.Sources.ToDictionary(value => value.SourceId, StringComparer.Ordinal);
+        var continuationSummaries = new Dictionary<string, AdvisoryContinuationSummary>(StringComparer.Ordinal);
         foreach (var source in sources.Values)
         {
             var summaryFileName = source.Kind switch
@@ -1277,6 +1285,7 @@ public static partial class AdvisoryLlmAssessment
             {
                 throw new InvalidDataException($"Follow-up source summary '{source.SourceId}' changed.");
             }
+            RejectDuplicateProperties(summaryBytes);
             if (source.Kind == AdvisoryFollowupSourceKind.AssessmentRun)
             {
                 var summary = JsonSerializer.Deserialize<AdvisoryRunSummary>(summaryBytes, JsonOptions)
@@ -1298,6 +1307,8 @@ public static partial class AdvisoryLlmAssessment
                     throw new InvalidDataException(
                         "Continuation source protocol or previous summary does not match.");
                 }
+                EnsureUnique(summary.Cases.Select(value => value.SlotId), "continuation summary slot id");
+                continuationSummaries.Add(source.SourceId, summary);
             }
         }
 
@@ -1327,6 +1338,14 @@ public static partial class AdvisoryLlmAssessment
                 casePlan.Source.SourceCaseRelativePath,
                 casePlan.Source.SourceCaseResultSha256,
                 plan.Limits);
+            var summaryCase = continuationSummaries[source.SourceId].Cases
+                .SingleOrDefault(value => value.SlotId == slot.SlotId)
+                ?? throw new InvalidDataException($"Continuation summary omitted slot '{slot.SlotId}'.");
+            if (!FixedEquals(Sha256(Serialize(sourceWrapper)), Sha256(Serialize(summaryCase))))
+            {
+                throw new InvalidDataException(
+                    $"Continuation summary and wrapper disagree for '{slot.SlotId}'.");
+            }
             var sourceCase = sourceWrapper.Result;
             var expectedDisposition = casePlan.PhaseAMode
                 == AdvisoryFollowupPhaseAMode.FreshEvidenceOnly
